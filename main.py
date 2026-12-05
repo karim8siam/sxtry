@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import List
 
 from src.bot import FootballBettingBot
-from src.config import BotConfig
+from src.config import BotConfig, compute_dynamic_stake
 from src.market_matcher import classify_market_category
 from src.models import MatchProfile, Tactic, TeamSetup
 from src.rules import evaluate_match
@@ -31,8 +31,14 @@ def cmd_check_account(args: argparse.Namespace) -> int:
 
     address = client.get_account_address()
     balances = client.get_balance()
+    bal_summary = client.get_balance_summary_usdc()
     running = client.count_running_bets()
     meta = client.get_metadata()
+    next_stake = compute_dynamic_stake(
+        total_balance_usdc=bal_summary["total"],
+        bankroll_pct=cfg.stake_bankroll_pct,
+        min_stake_usdc=cfg.min_stake_usdc,
+    )
 
     print("=== SX.bet OBv3 Account Check ===")
     print(f"Base URL        : {cfg.base_url}")
@@ -41,7 +47,9 @@ def cmd_check_account(args: argparse.Namespace) -> int:
     print(f"Active Asset    : {meta['activeAsset']['symbol']} ({meta['activeAsset']['baseToken']})")
     print(f"Min Order Size  : {meta['limits']['orderSizeMinimum']} {meta['activeAsset']['symbol']}")
     print(f"Odds Step Size  : {meta['oddsLadderStepSize']}")
-    print(f"Max Stake Cap   : {cfg.max_stake_usdc:.2f} USDC")
+    print(f"Stake Rule      : {cfg.stake_bankroll_pct*100:.0f}% of total balance (min {cfg.min_stake_usdc:.2f} USDC)")
+    print(f"Total Balance   : {bal_summary['total']:.2f} USDC (Available: {bal_summary['available']:.2f} | Escrowed: {bal_summary['escrowed']:.2f})")
+    print(f"Next Bet Stake  : {next_stake:.2f} USDC")
     print(f"Max Running Bets: {cfg.max_concurrent_bets} (currently running: {running})")
     print(f"Dry Run Default : {cfg.dry_run}")
     if not balances:
@@ -126,8 +134,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             base_url=cfg.base_url,
             private_key=cfg.private_key,
             dry_run=False,
-            default_stake_usdc=cfg.default_stake_usdc,
-            max_stake_usdc=cfg.max_stake_usdc,
+            min_stake_usdc=cfg.min_stake_usdc,
+            stake_bankroll_pct=cfg.stake_bankroll_pct,
             max_concurrent_bets=cfg.max_concurrent_bets,
             min_decimal_odds=cfg.min_decimal_odds,
             max_decimal_odds=cfg.max_decimal_odds,
@@ -164,9 +172,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_check = sub.add_parser("check-account", help="Verify API key, balances, and OBv3 metadata")
     p_check.set_defaults(func=cmd_check_account)
 
-    p_list = sub.add_parser("list-markets", help="List active SX.bet Soccer markets")
-    p_list.add_argument("--pages", type=int, default=5, help="Max API pages to fetch (100/page)")
-    p_list.add_argument("--limit", type=int, default=25, help="Max rows to display")
+    p_list = sub.add_parser("list-markets", help="List active SX.bet Soccer markets (all leagues)")
+    p_list.add_argument("--pages", type=int, default=40, help="Max API pages to fetch (100/page)")
+    p_list.add_argument("--limit", type=int, default=50, help="Max rows to display")
     p_list.add_argument("--query", type=str, default="", help="Filter by team/league keyword")
     p_list.add_argument("--totals-only", action="store_true", help="Only show Over/Under total markets")
     p_list.set_defaults(func=cmd_list_markets)
@@ -183,7 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_run = sub.add_parser("run", help="Match signals to live SX.bet markets & execute/simulate")
     p_run.add_argument("--matches", type=str, default=str(DEFAULT_MATCHES_FILE))
-    p_run.add_argument("--pages", type=int, default=15, help="Max SX.bet market pages to scan")
+    p_run.add_argument("--pages", type=int, default=40, help="Max SX.bet market pages to scan (all leagues)")
     p_run.add_argument("--live", action="store_true", help="Place real OBv3 orders (requires SXBET_PRIVATE_KEY)")
     p_run.set_defaults(func=cmd_run)
 

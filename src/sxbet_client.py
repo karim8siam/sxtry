@@ -124,6 +124,21 @@ class SxBetClient:
         payload = self._request("GET", "/user/balance-v3")
         return payload.get("data", {}).get("balances", [])
 
+    def get_balance_summary_usdc(self) -> Dict[str, float]:
+        """Return {'available': float, 'escrowed': float, 'total': float} in USDC."""
+        available = 0
+        escrowed = 0
+        for bal in self.get_balance():
+            available += int(bal.get("availableAmount", 0)) + int(bal.get("pendingAvailableAmount", 0))
+            escrowed += int(bal.get("escrowedAmount", 0)) + int(bal.get("pendingEscrowAmount", 0))
+        avail_usdc = max(0.0, available / (10**USDC_DECIMALS))
+        esc_usdc = max(0.0, escrowed / (10**USDC_DECIMALS))
+        return {
+            "available": avail_usdc,
+            "escrowed": esc_usdc,
+            "total": avail_usdc + esc_usdc,
+        }
+
     def get_active_positions(self) -> List[Dict[str, Any]]:
         """Fetch active / unsettled matched bets (positions) from GET /positions-v3."""
         payload = self._request(
@@ -168,8 +183,8 @@ class SxBetClient:
         token = self.get_realtime_token()
         return decode_jwt_subject(token)
 
-    def get_active_soccer_markets(self, max_pages: int = 25, page_size: int = 100) -> List[SxMarket]:
-        """Fetch active Soccer (sportId=5) markets across paginated pages."""
+    def get_active_soccer_markets(self, max_pages: int = 40, page_size: int = 100) -> List[SxMarket]:
+        """Fetch active Soccer (sportId=5) markets across ALL leagues worldwide."""
         markets: List[SxMarket] = []
         next_key: Optional[str] = None
 

@@ -5,7 +5,7 @@ import unittest
 from eth_account import Account
 
 from src.bot import FootballBettingBot
-from src.config import BotConfig
+from src.config import BotConfig, compute_dynamic_stake
 from src.market_matcher import classify_market_category, find_matching_market
 from src.models import (
     BetSide,
@@ -215,14 +215,18 @@ class TestMarketMatcherAndSigning(unittest.TestCase):
 
 
 class _StubClient:
-    def __init__(self, running_bets: int, markets: list) -> None:
+    def __init__(self, running_bets: int, markets: list, total_balance: float = 8.87) -> None:
         self._running_bets = running_bets
         self._markets = markets
+        self._total_balance = total_balance
 
     def count_running_bets(self) -> int:
         return self._running_bets
 
-    def get_active_soccer_markets(self, max_pages: int = 20):
+    def get_balance_summary_usdc(self):
+        return {"available": self._total_balance, "escrowed": 0.0, "total": self._total_balance}
+
+    def get_active_soccer_markets(self, max_pages: int = 40):
         return self._markets
 
     def get_orderbook_snapshot(self, market_hash: str, show_taker_perspective: bool = True):
@@ -252,8 +256,27 @@ class TestRiskGuards(unittest.TestCase):
             }
         )
 
+    def test_dynamic_10pct_stake_with_1_usdc_floor(self) -> None:
+        self.assertEqual(compute_dynamic_stake(8.87), 1.00)
+        self.assertEqual(compute_dynamic_stake(10.00), 1.00)
+        self.assertEqual(compute_dynamic_stake(12.00), 1.20)
+        self.assertEqual(compute_dynamic_stake(25.50), 2.55)
+
+    def test_uses_dynamic_12_usdc_balance_stake_1_20(self) -> None:
+        cfg = BotConfig(api_key="k", dry_run=True, min_stake_usdc=1.0, stake_bankroll_pct=0.10, max_concurrent_bets=1)
+        mkt = self._goals_market("Team A", "Team B", "0x" + "aa" * 32)
+        bot = FootballBettingBot(cfg, client=_StubClient(running_bets=0, markets=[mkt], total_balance=12.0))
+        match = MatchProfile(
+            home=TeamSetup("Team A", Tactic.POSSESSION, "4-3-3"),
+            away=TeamSetup("Team B", Tactic.QUICK_COUNTER, "4-4-2"),
+        )
+        reports = bot.run_for_matches([match])
+        dry = [r for r in reports if r.status == "DRY_RUN"]
+        self.assertEqual(len(dry), 1)
+        self.assertEqual(dry[0].stake_usdc, 1.20)
+
     def test_blocks_when_bet_already_running(self) -> None:
-        cfg = BotConfig(api_key="k", dry_run=True, default_stake_usdc=1.0, max_stake_usdc=1.0, max_concurrent_bets=1)
+        cfg = BotConfig(api_key="k", dry_run=True, min_stake_usdc=1.0, stake_bankroll_pct=0.10, max_concurrent_bets=1)
         bot = FootballBettingBot(cfg, client=_StubClient(running_bets=1, markets=[]))
         match = MatchProfile(
             home=TeamSetup("Team A", Tactic.POSSESSION, "4-3-3"),
@@ -263,31 +286,32 @@ class TestRiskGuards(unittest.TestCase):
         reports = bot.run_for_matches([match])
         self.assertTrue(all(r.status == "BLOCKED_RUNNING_BET" for r in reports))
 
-    def test_blocks_stake_over_1_usdc(self) -> None:
-        cfg = BotConfig(api_key="k", dry_run=True, default_stake_usdc=1.0, max_stake_usdc=1.0, max_concurrent_bets=1)
+    def test_blocks_stake_over_dynamic_cap(self) -> None:
+        cfg = BotConfig(api_key="k", dry_run=True, min_stake_usdc=1.0, stake_bankroll_pct=0.10, max_concurrent_bets=1)
         mkt = self._goals_market("Team A", "Team B", "0x" + "aa" * 32)
-        bot = FootballBettingBot(cfg, client=_StubClient(running_bets=0, markets=[mkt]))
+        bot = FootballBettingBot(cfg, client=_StubClient(running_bets=0, markets=[mkt], total_balance=12.0))
         match = MatchProfile(
             home=TeamSetup("Team A", Tactic.POSSESSION, "4-3-3"),
             away=TeamSetup("Team B", Tactic.QUICK_COUNTER, "4-4-2"),
-            stake_usdc=2.0,
+            stake_usdc=2.0,  # Cap is 1.20 on 12.00 balance
         )
         reports = bot.run_for_matches([match])
         self.assertTrue(all(r.status == "BLOCKED_STAKE_CAP" for r in reports))
 
     def test_enforces_only_one_bet_at_a_time_across_matches(self) -> None:
-        cfg = BotConfig(api_key="k", dry_run=True, default_stake_usdc=1.0, max_stake_usdc=1.0, max_concurrent_bets=1)
+        cfg = BotConfig(api_key="k", dry_run=True, min_stake_usdc=1.0, stake_bankroll_pct=0.10, max_concurrent_bets=1)
         m1 = self._goals_market("Team A", "Team B", "0x" + "aa" * 32)
         m2 = self._goals_market("Team C", "Team D", "0x" + "bb" * 32)
-        bot = FootballBettingBot(cfg, client=_StubClient(running_bets=0, markets=[m1, m2]))
+        bot = FootballBettingBot(cfg, client=_StubClient(running_bets=0, markets=[m1, m2], total_balance=8.87))
         matches = [
-            MatchProfile(TeamSetup("Team A", Tactic.POSSESSION, "4-3-3"), TeamSetup("Team B", Tactic.QUICK_COUNTER, "4-4-2"), stake_usdc=1.0),
-            MatchProfile(TeamSetup("Team C", Tactic.POSSESSION, "4-3-3"), TeamSetup("Team D", Tactic.QUICK_COUNTER, "4-4-2"), stake_usdc=1.0),
+            MatchProfile(TeamSetup("Team A", Tactic.POSSESSION, "4-3-3"), TeamSetup("Team B", Tactic.QUICK_COUNTER, "4-4-2")),
+            MatchProfile(TeamSetup("Team C", Tactic.POSSESSION, "4-3-3"), TeamSetup("Team D", Tactic.QUICK_COUNTER, "4-4-2")),
         ]
         reports = bot.run_for_matches(matches)
         placed_or_dry = [r for r in reports if r.status in {"DRY_RUN", "PLACED"}]
         self.assertEqual(len(placed_or_dry), 1)
         self.assertEqual(placed_or_dry[0].match.home.name, "Team A")
+        self.assertEqual(placed_or_dry[0].stake_usdc, 1.00)
 
 
 if __name__ == "__main__":

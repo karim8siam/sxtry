@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from .config import BotConfig
+from .config import BotConfig, compute_dynamic_stake
 from .market_matcher import MatchedMarket, find_matching_market
 from .models import BetSignal, MatchProfile, OrderBookLevel, SxMarket
 from .rules import evaluate_match
@@ -38,7 +38,7 @@ class FootballBettingBot:
     def run_for_matches(
         self,
         matches: List[MatchProfile],
-        max_market_pages: int = 20,
+        max_market_pages: int = 40,
     ) -> List[ExecutionReport]:
         reports: List[ExecutionReport] = []
 
@@ -61,6 +61,14 @@ class FootballBettingBot:
                     )
             return reports
 
+        # Compute dynamic stake: 10% of total balance, floored at 1.00 USDC
+        bal_summary = self.client.get_balance_summary_usdc()
+        dynamic_stake = compute_dynamic_stake(
+            total_balance_usdc=bal_summary["total"],
+            bankroll_pct=self.config.stake_bankroll_pct,
+            min_stake_usdc=self.config.min_stake_usdc,
+        )
+
         active_markets: List[SxMarket] = self.client.get_active_soccer_markets(
             max_pages=max_market_pages
         )
@@ -72,19 +80,49 @@ class FootballBettingBot:
             if not signals:
                 continue
 
-            stake_usdc = match.stake_usdc if match.stake_usdc is not None else self.config.default_stake_usdc
+            stake_usdc = match.stake_usdc if match.stake_usdc is not None else dynamic_stake
 
             for signal in signals:
-                # Guard 2: Hard stake cap (never exceed max_stake_usdc, default 1.00 USDC)
-                if stake_usdc > self.config.max_stake_usdc:
+                # Guard 2: Hard stake cap = max(1.00 USDC, 10% of total balance)
+                if stake_usdc > dynamic_stake:
                     reports.append(
                         ExecutionReport(
                             match=match,
                             signal=signal,
                             status="BLOCKED_STAKE_CAP",
                             detail=(
-                                f"Blocked: Requested stake {stake_usdc:.2f} USDC exceeds hard cap "
-                                f"of {self.config.max_stake_usdc:.2f} USDC."
+                                f"Blocked: Requested stake {stake_usdc:.2f} USDC exceeds 10% dynamic cap "
+                                f"of {dynamic_stake:.2f} USDC (total balance: {bal_summary['total']:.2f} USDC)."
+                            ),
+                            stake_usdc=stake_usdc,
+                        )
+                    )
+                    continue
+
+                if stake_usdc < self.config.min_stake_usdc:
+                    reports.append(
+                        ExecutionReport(
+                            match=match,
+                            signal=signal,
+                            status="BLOCKED_STAKE_MIN",
+                            detail=(
+                                f"Blocked: Requested stake {stake_usdc:.2f} USDC is below minimum "
+                                f"{self.config.min_stake_usdc:.2f} USDC."
+                            ),
+                            stake_usdc=stake_usdc,
+                        )
+                    )
+                    continue
+
+                if bal_summary["available"] < stake_usdc and not self.config.dry_run:
+                    reports.append(
+                        ExecutionReport(
+                            match=match,
+                            signal=signal,
+                            status="INSUFFICIENT_BALANCE",
+                            detail=(
+                                f"Blocked: Available balance {bal_summary['available']:.2f} USDC "
+                                f"is below required stake {stake_usdc:.2f} USDC."
                             ),
                             stake_usdc=stake_usdc,
                         )

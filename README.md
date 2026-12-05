@@ -67,6 +67,11 @@ All 5 rules are evaluated independently per match (multiple bets can trigger on 
 | **4** | Tactic `Possession` vs `Quick Counter` *(either side)* | **Over 22.5 Total Shots** |
 | **5** | Tactic `Long Ball Counter` vs `Out Wide` *(either side)* | **Over 9.5 Corners** |
 
+### Bankroll & League Rules
+- **Dynamic Stake Sizing:** **`10%` of total account balance**, with a **`1.00 USDC` floor** whenever `10% < 1.00 USDC` *(e.g. `8.87 USDC` -> `1.00 USDC`, `12.00 USDC` -> `1.20 USDC`, `25.00 USDC` -> `2.50 USDC`)*.
+- **Concurrency Limit:** **1 active/running bet at a time** (blocked automatically via `/positions-v3`, `/orders-v3`, and `/user/balance-v3` unless explicitly overridden).
+- **League Coverage:** Scans **all available Soccer (`sportId: 5`) leagues worldwide** on SX.bet, not only famous top-tier leagues.
+
 ---
 
 ## Project Structure
