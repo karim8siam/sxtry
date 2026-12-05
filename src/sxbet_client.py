@@ -299,7 +299,7 @@ class SxBetClient:
             "baseToken": active_asset["baseToken"],
             "isMakerBettingOutcomeOne": bool(is_betting_outcome_one),
             "timeInForce": time_in_force,
-            "signature": sig_hex,
+            "orderSignature": sig_hex,
         }
 
     def submit_orders(

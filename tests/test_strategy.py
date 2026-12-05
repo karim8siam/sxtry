@@ -210,8 +210,8 @@ class TestMarketMatcherAndSigning(unittest.TestCase):
         self.assertEqual(order["maker"], test_acct.address)
         self.assertEqual(order["totalBetSize"], "2000000")
         self.assertEqual(order["percentageOdds"], "50000000000000000000")
-        self.assertTrue(order["signature"].startswith("0x"))
-        self.assertEqual(len(order["signature"]), 132)
+        self.assertTrue(order["orderSignature"].startswith("0x"))
+        self.assertEqual(len(order["orderSignature"]), 132)
 
 
 class _StubClient:
