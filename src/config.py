@@ -30,7 +30,9 @@ class BotConfig:
     base_url: str = "https://api.sx.bet"
     private_key: Optional[str] = None
     dry_run: bool = True
-    default_stake_usdc: float = 2.0
+    default_stake_usdc: float = 1.0
+    max_stake_usdc: float = 1.0
+    max_concurrent_bets: int = 1
     min_decimal_odds: float = 1.40
     max_decimal_odds: float = 5.00
     order_expiry_seconds: int = 300
@@ -50,7 +52,9 @@ class BotConfig:
             base_url=os.environ.get("SXBET_BASE_URL", "https://api.sx.bet").rstrip("/"),
             private_key=private_key,
             dry_run=dry_run,
-            default_stake_usdc=float(os.environ.get("DEFAULT_STAKE_USDC", "2.0")),
+            default_stake_usdc=float(os.environ.get("DEFAULT_STAKE_USDC", "1.0")),
+            max_stake_usdc=float(os.environ.get("MAX_STAKE_USDC", "1.0")),
+            max_concurrent_bets=int(os.environ.get("MAX_CONCURRENT_BETS", "1")),
             min_decimal_odds=float(os.environ.get("MIN_DECIMAL_ODDS", "1.40")),
             max_decimal_odds=float(os.environ.get("MAX_DECIMAL_ODDS", "5.00")),
             order_expiry_seconds=int(os.environ.get("ORDER_EXPIRY_SECONDS", "300")),

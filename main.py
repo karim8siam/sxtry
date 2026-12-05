@@ -31,6 +31,7 @@ def cmd_check_account(args: argparse.Namespace) -> int:
 
     address = client.get_account_address()
     balances = client.get_balance()
+    running = client.count_running_bets()
     meta = client.get_metadata()
 
     print("=== SX.bet OBv3 Account Check ===")
@@ -40,6 +41,8 @@ def cmd_check_account(args: argparse.Namespace) -> int:
     print(f"Active Asset    : {meta['activeAsset']['symbol']} ({meta['activeAsset']['baseToken']})")
     print(f"Min Order Size  : {meta['limits']['orderSizeMinimum']} {meta['activeAsset']['symbol']}")
     print(f"Odds Step Size  : {meta['oddsLadderStepSize']}")
+    print(f"Max Stake Cap   : {cfg.max_stake_usdc:.2f} USDC")
+    print(f"Max Running Bets: {cfg.max_concurrent_bets} (currently running: {running})")
     print(f"Dry Run Default : {cfg.dry_run}")
     if not balances:
         print("V3 Balances     : [] (no deposited V3 funds)")
@@ -124,6 +127,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             private_key=cfg.private_key,
             dry_run=False,
             default_stake_usdc=cfg.default_stake_usdc,
+            max_stake_usdc=cfg.max_stake_usdc,
+            max_concurrent_bets=cfg.max_concurrent_bets,
             min_decimal_odds=cfg.min_decimal_odds,
             max_decimal_odds=cfg.max_decimal_odds,
             order_expiry_seconds=cfg.order_expiry_seconds,

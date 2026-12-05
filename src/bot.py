@@ -41,19 +41,72 @@ class FootballBettingBot:
         max_market_pages: int = 20,
     ) -> List[ExecutionReport]:
         reports: List[ExecutionReport] = []
+
+        # Guard 1: Enforce max concurrent running bets (default: 1 bet at a time, none while one is running)
+        running_bets = self.client.count_running_bets()
+        if running_bets >= self.config.max_concurrent_bets:
+            for match in matches:
+                for signal in evaluate_match(match):
+                    reports.append(
+                        ExecutionReport(
+                            match=match,
+                            signal=signal,
+                            status="BLOCKED_RUNNING_BET",
+                            detail=(
+                                f"Blocked: {running_bets} bet/order is already running on SX.bet "
+                                f"(limit: {self.config.max_concurrent_bets} at a time)."
+                            ),
+                            stake_usdc=0.0,
+                        )
+                    )
+            return reports
+
         active_markets: List[SxMarket] = self.client.get_active_soccer_markets(
             max_pages=max_market_pages
         )
         metadata: Optional[Dict[str, Any]] = None
+        bets_placed_this_run = 0
 
         for match in matches:
             signals = evaluate_match(match)
             if not signals:
                 continue
 
-            stake_usdc = match.stake_usdc or self.config.default_stake_usdc
+            stake_usdc = match.stake_usdc if match.stake_usdc is not None else self.config.default_stake_usdc
 
             for signal in signals:
+                # Guard 2: Hard stake cap (never exceed max_stake_usdc, default 1.00 USDC)
+                if stake_usdc > self.config.max_stake_usdc:
+                    reports.append(
+                        ExecutionReport(
+                            match=match,
+                            signal=signal,
+                            status="BLOCKED_STAKE_CAP",
+                            detail=(
+                                f"Blocked: Requested stake {stake_usdc:.2f} USDC exceeds hard cap "
+                                f"of {self.config.max_stake_usdc:.2f} USDC."
+                            ),
+                            stake_usdc=stake_usdc,
+                        )
+                    )
+                    continue
+
+                # Guard 3: Never place more than max_concurrent_bets in a single run
+                if (running_bets + bets_placed_this_run) >= self.config.max_concurrent_bets:
+                    reports.append(
+                        ExecutionReport(
+                            match=match,
+                            signal=signal,
+                            status="BLOCKED_RUNNING_BET",
+                            detail=(
+                                f"Skipped: Already placed {bets_placed_this_run} bet in this run "
+                                f"(limit: {self.config.max_concurrent_bets} bet at a time)."
+                            ),
+                            stake_usdc=stake_usdc,
+                        )
+                    )
+                    continue
+
                 matched = find_matching_market(match, signal, active_markets)
                 if matched is None:
                     reports.append(
@@ -125,6 +178,7 @@ class FootballBettingBot:
                             stake_usdc=stake_usdc,
                         )
                     )
+                    bets_placed_this_run += 1
                     continue
 
                 if not self.config.private_key:
@@ -158,6 +212,7 @@ class FootballBettingBot:
                     metadata=metadata,
                 )
                 api_resp = self.client.submit_orders([signed_order], wait_for_outcome=True)
+                bets_placed_this_run += 1
                 reports.append(
                     ExecutionReport(
                         match=match,

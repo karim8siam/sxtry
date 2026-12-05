@@ -4,11 +4,15 @@ import unittest
 
 from eth_account import Account
 
+from src.bot import FootballBettingBot
+from src.config import BotConfig
 from src.market_matcher import classify_market_category, find_matching_market
 from src.models import (
     BetSide,
     MarketCategory,
     MatchProfile,
+    OrderBookLevel,
+    OrderBookSnapshot,
     SOCCER_SPORT_ID,
     SxMarket,
     Tactic,
@@ -208,6 +212,82 @@ class TestMarketMatcherAndSigning(unittest.TestCase):
         self.assertEqual(order["percentageOdds"], "50000000000000000000")
         self.assertTrue(order["signature"].startswith("0x"))
         self.assertEqual(len(order["signature"]), 132)
+
+
+class _StubClient:
+    def __init__(self, running_bets: int, markets: list) -> None:
+        self._running_bets = running_bets
+        self._markets = markets
+
+    def count_running_bets(self) -> int:
+        return self._running_bets
+
+    def get_active_soccer_markets(self, max_pages: int = 20):
+        return self._markets
+
+    def get_orderbook_snapshot(self, market_hash: str, show_taker_perspective: bool = True):
+        return OrderBookSnapshot(
+            market_hash=market_hash,
+            outcome_one=[OrderBookLevel(percentage_odds=50_000_000_000_000_000_000, size_base_units=10_000_000)],
+            outcome_two=[],
+        )
+
+
+class TestRiskGuards(unittest.TestCase):
+    def _goals_market(self, home: str, away: str, mhash: str) -> SxMarket:
+        return SxMarket.from_api(
+            {
+                "marketHash": mhash,
+                "sportXeventId": mhash[-6:],
+                "sportId": SOCCER_SPORT_ID,
+                "leagueLabel": "Test League",
+                "teamOneName": home,
+                "teamTwoName": away,
+                "type": 2,
+                "outcomeOneName": "Over 2.5",
+                "outcomeTwoName": "Under 2.5",
+                "line": 2.5,
+                "gameTime": 1796500000,
+                "status": "ACTIVE",
+            }
+        )
+
+    def test_blocks_when_bet_already_running(self) -> None:
+        cfg = BotConfig(api_key="k", dry_run=True, default_stake_usdc=1.0, max_stake_usdc=1.0, max_concurrent_bets=1)
+        bot = FootballBettingBot(cfg, client=_StubClient(running_bets=1, markets=[]))
+        match = MatchProfile(
+            home=TeamSetup("Team A", Tactic.POSSESSION, "4-3-3"),
+            away=TeamSetup("Team B", Tactic.QUICK_COUNTER, "4-4-2"),
+            stake_usdc=1.0,
+        )
+        reports = bot.run_for_matches([match])
+        self.assertTrue(all(r.status == "BLOCKED_RUNNING_BET" for r in reports))
+
+    def test_blocks_stake_over_1_usdc(self) -> None:
+        cfg = BotConfig(api_key="k", dry_run=True, default_stake_usdc=1.0, max_stake_usdc=1.0, max_concurrent_bets=1)
+        mkt = self._goals_market("Team A", "Team B", "0x" + "aa" * 32)
+        bot = FootballBettingBot(cfg, client=_StubClient(running_bets=0, markets=[mkt]))
+        match = MatchProfile(
+            home=TeamSetup("Team A", Tactic.POSSESSION, "4-3-3"),
+            away=TeamSetup("Team B", Tactic.QUICK_COUNTER, "4-4-2"),
+            stake_usdc=2.0,
+        )
+        reports = bot.run_for_matches([match])
+        self.assertTrue(all(r.status == "BLOCKED_STAKE_CAP" for r in reports))
+
+    def test_enforces_only_one_bet_at_a_time_across_matches(self) -> None:
+        cfg = BotConfig(api_key="k", dry_run=True, default_stake_usdc=1.0, max_stake_usdc=1.0, max_concurrent_bets=1)
+        m1 = self._goals_market("Team A", "Team B", "0x" + "aa" * 32)
+        m2 = self._goals_market("Team C", "Team D", "0x" + "bb" * 32)
+        bot = FootballBettingBot(cfg, client=_StubClient(running_bets=0, markets=[m1, m2]))
+        matches = [
+            MatchProfile(TeamSetup("Team A", Tactic.POSSESSION, "4-3-3"), TeamSetup("Team B", Tactic.QUICK_COUNTER, "4-4-2"), stake_usdc=1.0),
+            MatchProfile(TeamSetup("Team C", Tactic.POSSESSION, "4-3-3"), TeamSetup("Team D", Tactic.QUICK_COUNTER, "4-4-2"), stake_usdc=1.0),
+        ]
+        reports = bot.run_for_matches(matches)
+        placed_or_dry = [r for r in reports if r.status in {"DRY_RUN", "PLACED"}]
+        self.assertEqual(len(placed_or_dry), 1)
+        self.assertEqual(placed_or_dry[0].match.home.name, "Team A")
 
 
 if __name__ == "__main__":

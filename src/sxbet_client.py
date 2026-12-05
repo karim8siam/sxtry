@@ -124,6 +124,40 @@ class SxBetClient:
         payload = self._request("GET", "/user/balance-v3")
         return payload.get("data", {}).get("balances", [])
 
+    def get_active_positions(self) -> List[Dict[str, Any]]:
+        """Fetch active / unsettled matched bets (positions) from GET /positions-v3."""
+        payload = self._request(
+            "GET",
+            "/positions-v3",
+            params={"status": "MATCHED,LOCKED", "perPage": 50},
+        )
+        return payload.get("data", {}).get("positions", [])
+
+    def get_open_orders(self) -> List[Dict[str, Any]]:
+        """Fetch user's open resting OBv3 orders from GET /orders-v3."""
+        payload = self._request("GET", "/orders-v3")
+        return payload.get("data", {}).get("orders", [])
+
+    def count_running_bets(self) -> int:
+        """
+        Return count of currently active/running bets or open orders across:
+          - Unsettled positions (/positions-v3?status=MATCHED,LOCKED)
+          - Open resting orders (/orders-v3)
+          - Escrowed balance (/user/balance-v3)
+        """
+        positions = self.get_active_positions()
+        open_orders = self.get_open_orders()
+        count = len(positions) + len(open_orders)
+        if count > 0:
+            return count
+
+        for bal in self.get_balance():
+            escrowed = int(bal.get("escrowedAmount", 0))
+            pending = int(bal.get("pendingEscrowAmount", 0))
+            if escrowed > 0 or pending > 0:
+                return 1
+        return 0
+
     def get_realtime_token(self) -> str:
         """Fetch authenticated Centrifugo WebSocket token."""
         payload = self._request("GET", "/user/realtime-token-v3/api-key")
