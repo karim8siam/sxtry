@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+
+def load_dotenv(env_path: Path) -> None:
+    """Load key=value pairs from a .env file into os.environ (without overwriting existing vars)."""
+    if not env_path.exists():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+DEFAULT_SXBET_API_KEY = "vVzlPWawSieQtqLRiaDzdbPFLLKnNCTnfKhBjADQKNwgWEgOZskAsAPCtdXwcqqc"
+
+
+@dataclass(frozen=True)
+class BotConfig:
+    api_key: str = DEFAULT_SXBET_API_KEY
+    base_url: str = "https://api.sx.bet"
+    private_key: Optional[str] = None
+    dry_run: bool = True
+    default_stake_usdc: float = 2.0
+    min_decimal_odds: float = 1.40
+    max_decimal_odds: float = 5.00
+    order_expiry_seconds: int = 300
+    time_in_force: str = "IOC"
+
+    @classmethod
+    def from_env(cls, env_file: Optional[Path] = None) -> "BotConfig":
+        target = env_file or (Path(__file__).resolve().parent.parent / ".env")
+        load_dotenv(target)
+
+        api_key = os.environ.get("SXBET_API_KEY", "").strip() or DEFAULT_SXBET_API_KEY
+        private_key = os.environ.get("SXBET_PRIVATE_KEY", "").strip() or None
+        dry_run = os.environ.get("DRY_RUN", "true").strip().lower() not in {"false", "0", "no"}
+
+        return cls(
+            api_key=api_key,
+            base_url=os.environ.get("SXBET_BASE_URL", "https://api.sx.bet").rstrip("/"),
+            private_key=private_key,
+            dry_run=dry_run,
+            default_stake_usdc=float(os.environ.get("DEFAULT_STAKE_USDC", "2.0")),
+            min_decimal_odds=float(os.environ.get("MIN_DECIMAL_ODDS", "1.40")),
+            max_decimal_odds=float(os.environ.get("MAX_DECIMAL_ODDS", "5.00")),
+            order_expiry_seconds=int(os.environ.get("ORDER_EXPIRY_SECONDS", "300")),
+            time_in_force=os.environ.get("TIME_IN_FORCE", "IOC").strip().upper(),
+        )

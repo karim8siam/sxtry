@@ -1,0 +1,22 @@
+[
+  {
+    "league": "Coppa Italia",
+    "home_team": "Juventus",
+    "away_team": "Sassuolo Calcio",
+    "home_tactic": "possession",
+    "away_tactic": "quick_counter",
+    "home_formation": "4-3-3",
+    "away_formation": "4-4-2",
+    "stake_usdc": 2.0
+  },
+  {
+    "league": "England League One",
+    "home_team": "Peterborough United",
+    "away_team": "Oxford United",
+    "home_tactic": "long_ball_counter",
+    "away_tactic": "out_wide",
+    "home_formation": "3-3-4",
+    "away_formation": "3-3-4",
+    "stake_usdc": 2.0
+  }
+]
